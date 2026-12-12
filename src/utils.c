@@ -12,13 +12,14 @@ errorId_t createQueue(periorityQueue* queue, char* str, size_t len) {
     mapNode* count[MAP_LENGTH] = {NULL};
     logEnter(fName);
     for (size_t i = 0; i < len; i++) {
-        if (count[(size_t) str[i]] == NULL){
-            count[(size_t) str[i]] = (mapNode*) malloc(sizeof(mapNode));
-            count[(size_t) str[i]]->key = str[i];
-            count[(size_t) str[i]]->val = 1;
+        uint8 symbol = (uint8) str[i];
+        if (count[symbol] == NULL){
+            count[symbol] = (mapNode*) malloc(sizeof(mapNode));
+            count[symbol]->key = (char) symbol;
+            count[symbol]->val = 1;
         }
         else {
-            count[(size_t) str[i]]->val++;
+            count[symbol]->val++;
         }
     }
     createPeriorityQueue(queue, count);
@@ -27,7 +28,6 @@ errorId_t createQueue(periorityQueue* queue, char* str, size_t len) {
             free(count[i]);
         }
     }
-    print(*queue);
     logLeave(fName);
     return err;
 }
@@ -40,120 +40,59 @@ errorId_t encode(huffmanTree* tree, const char* filePath){
     char* str = NULL;
     periorityQueue queue = NULL;
     logEnter(fName);
-    filePtr = fopen(filePath, "r");
+    /* binary mode: this tool works on raw bytes, not text lines */
+    filePtr = fopen(filePath, "rb");
     if (filePtr == NULL) {
         status = FILE_OPENING_ERROR;
     }
-    // determine the size of file
+    /* determine the size of file */
     if (status == SUCCESS) {
-        fseek(filePtr, 0L, SEEK_END);
-        fileSize = ftell(filePtr);
+        long size = -1;
+        if (fseek(filePtr, 0L, SEEK_END) != 0) {
+            status = FILE_OPENING_ERROR;
+        } else {
+            size = ftell(filePtr);
+            if (size < 0) {
+                status = FILE_OPENING_ERROR;
+            }
+        }
+        if (status == SUCCESS) {
+            fileSize = (size_t) size;
+        }
         rewind(filePtr);
     }
-    if ((status == SUCCESS) && (fileSize != 0)) {
-        str = (char*) malloc((fileSize + 1) * sizeof(char));
-        if (str == NULL){
-            status = NULL_POINTER_ERROR;
+    if (status == SUCCESS) {
+        if (fileSize == 0) {
+            status = EMPTY_FILE_ERROR;
+        } else {
+            str = (char*) malloc((fileSize + 1) * sizeof(char));
+            if (str == NULL) {
+                status = NULL_POINTER_ERROR;
+            }
         }
     }
-    // copy file content into str
+    /* copy file content into str */
     if (status == SUCCESS) {
-        char ch = EOF;
+        int ch = 0;          /* int: getc() returns EOF or an unsigned char */
         size_t index = 0;
         while ((ch = getc(filePtr)) != EOF) {
-            str[index++] = ch;
+            str[index++] = (char) ch;
         }
-        //add end of string char
+        /* add end of string char */
         str[index] = '\0';
     }
-    fclose(filePtr);
-    if (status == SUCCESS) {
-        status = createQueue(&queue,str, fileSize);
+    if (filePtr != NULL) {
+        fclose(filePtr);
     }
+    if (status == SUCCESS) {
+        status = createQueue(&queue, str, fileSize);
+    }
+    free(str);
     /* create the huffman encoding tree */
     if (status == SUCCESS) {
         status = createHuffmanTree(tree, &queue);
     }
+    freeQueue(&queue);
     logLeave(fName);
     return status;
-}
-
-errorId_t createVector(vector* vect, mapNode* count[256]){
-    const char fName[] = "createVector";
-    errorId_t err = SUCCESS;
-    vectorNode* currentNode = NULL;
-    size_t index = 0;
-    *vect = NULL;
-    logEnter(fName);
-    while ((err == SUCCESS) && (index < 256)){
-        if (count[index] != NULL) {
-            if(*vect == NULL) {
-                *vect = (vectorNode*) malloc(sizeof(vectorNode));
-                if((*vect) == NULL) {
-                    err = NULL_POINTER_ERROR;
-                }
-                if(err == SUCCESS) {
-                    (*vect)->val = count[index];
-                    (*vect)->next = NULL;
-                    currentNode = *vect;
-                }
-            } else {
-                vectorNode* newNode = (vectorNode*) malloc(sizeof(vectorNode));
-                if (newNode == NULL) {
-                    err = NULL_POINTER_ERROR;
-                }
-                if( err == SUCCESS) {
-                    newNode->next = NULL;
-                    newNode->val = count[index];
-                    currentNode->next = newNode;
-                    currentNode = newNode;
-                }
-            }
-        }
-        index++;
-    }
-    logLeave(fName);
-    return err;
-}
-
-void printVector(vector vect) {
-    const char fName[] = "printVector";
-    vectorNode* currentNode = vect;
-    logEnter(fName);
-    while (currentNode != NULL){
-        printf("%c: %u ", currentNode->val->key, currentNode->val->val);
-        currentNode = currentNode->next;
-    }
-    logLeave(fName);
-}
-
-errorId_t sort(vector* vect){
-    const char fName[] = "sort";
-    errorId_t err = SUCCESS;
-    bool isSorted = false;
-    if(vect == NULL) {
-        err = NULL_POINTER_ERROR;
-        logError(err,"null pointer in %s",fName);
-    }
-    while ((err == SUCCESS) && (isSorted == false)) {
-        isSorted = true;
-        if((*vect)->val->val > (*vect)->next->val->val) {
-            mapNode* tmpNode = (*vect)->val;
-            (*vect)->val=(*vect)->next->val;
-            (*vect)->next->val = tmpNode;
-        }
-        vectorNode* currentNode = *vect;
-        while(currentNode->next != NULL) {
-            if(currentNode->val->val > currentNode->next->val->val){
-                mapNode* tmpNode = currentNode->val;
-                currentNode->val=currentNode->next->val;
-                currentNode->next->val = tmpNode;
-                isSorted = false;
-            }
-            currentNode = currentNode->next;
-        }
-
-    }
-    logLeave(fName);
-    return err;
 }

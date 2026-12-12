@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "periorityqueue.h"
+#include "huffmantree.h"
 #include "stack.h"
 /************************     defines     ************************/
 #define OUTPUT_FILE "out/tree.txt"
@@ -15,6 +16,9 @@
 #define LEAF_NODE        "\xDF\x03"  // Leaf node
 #define ASCII_VALUE      "\xDF\x04"  // ASCII character (for leaves)
 #define COUNT_VALUE      "\xDF\x05"  // Frequency count (for any node)
+#define END_OF_TREE      "\xDF\x06"  // End-of-tree marker
+
+static errorId_t tlvSerializeNode(huffmanNode* node, byteBuffer* bb, bool isRoot);
 
 void printTree(huffmanNode* root, int level) {
     if (root == NULL) return;
@@ -33,94 +37,104 @@ void printTree(huffmanNode* root, int level) {
 
 errorId_t serializeTree(huffmanTree tree) {
     printTree(tree,0);
-    huffmanNode a = {.count = 1, .ascii = "A", .leftChild = NULL, .rightChild = NULL};
-    huffmanNode b = {.count = 1, .ascii = "B", .leftChild = NULL, .rightChild = NULL};
-    huffmanNode c = {.count = 2, .ascii = "C", .leftChild = NULL, .rightChild = NULL};
-    huffmanNode d = {.count = 3, .ascii = "D", .leftChild = NULL, .rightChild = NULL};
-    huffmanNode ab = {.count = 2, .ascii = NULL, .leftChild = &a, .rightChild = &b};   // A + B
-    huffmanNode ab_c = {.count = 4, .ascii = NULL, .leftChild = &ab, .rightChild = &c}; // (A+B)+C
-    huffmanNode root = {.count = 7, .ascii = NULL, .leftChild = &ab_c, .rightChild = &d}; // ((A+B)+C)+D
-    huffmanTree testTree = &root;
     errorId_t status = SUCCESS;
     const char fName[] = "serializeTree";
-    byteBuffer bb;
+    byteBuffer bb = {0};
     FILE* file = NULL;
     logEnter(fName);
-    if (testTree == NULL) {
+    if (tree == NULL) {
         status = NULL_POINTER_ERROR;
-    }
-    if (status == SUCCESS) {
-        file = fopen(OUTPUT_FILE, "w");
-    }
-    if (status == SUCCESS && !file) {
-        status = UNABLE_TO_OPEN_FILE;
-        perror("Failed to open file");
     }
     if (status == SUCCESS) {
         status = byteBufferCreate(&bb, TLV_BUFFER_MAX_SIZE);
     }
     if (status == SUCCESS) {
-        status = tlvSerialize(testTree, &bb);
+        status = tlvSerializeNode(tree, &bb, true);
     }
-    for (uint32 i=0; i < bb.bufferSize; i++){
-        fprintf(file,"%02X",bb.array_[i]);
+    if (status == SUCCESS) {
+        uint8 endMarker[1] = {0};
+        tlvBufferAppend(&bb, (uint8*) END_OF_TREE, endMarker, 0);
     }
-    periorityQueue queue = NULL;
-    createHuffmanQueueFromTlv(&bb, &queue);
-    uint32 len = 0;
-    getQueueSize(queue, &len);
-    printf("queue len is %u\n",len);
-    queueNode* current = queue;
-    while (current != NULL)
-    {
-        if (current->val == NULL) {
-            printf("NULL \n");
+    if (status == SUCCESS) {
+        file = fopen(OUTPUT_FILE, "w");
+        if (file == NULL) {
+            status = UNABLE_TO_OPEN_FILE;
+            perror("Failed to open file");
         }
-        else {
-            printf("val : %u ",current->val->count);
-            if(current->val->ascii != NULL) {
-                printf("ascii :%c ",*current->val->ascii);
-            }
+    }
+    if (status == SUCCESS) {
+        for (uint32 i = 0; i < bb.bufferSize; i++) {
+            fprintf(file, "%02X", bb.array_[i]);
+        }
+        periorityQueue queue = NULL;
+        status = createHuffmanQueueFromTlv(&bb, &queue);
+        if (status == SUCCESS) {
+            uint32 len = 0;
+            getQueueSize(queue, &len);
+            printf("queue len is %u\n", len);
+            print(queue);
             puts("");
         }
-        current = current->next;
+        queueNode* current = queue;
+        while (current != NULL) {
+            if (current->val != NULL) {
+                freeHuffmanTree(current->val);
+            }
+            current = current->next;
+        }
+        freeQueue(&queue);
     }
-    puts("");
-    
-    byteBufferDestroy(&bb);
-    fclose(file);
+    if (file != NULL) {
+        fclose(file);
+    }
+    if (bb.array_ != NULL) {
+        byteBufferDestroy(&bb);
+    }
     logLeave(fName);
     return status;
 }
 
 
 errorId_t tlvSerialize(huffmanNode* node, byteBuffer* bb) {
+    return tlvSerializeNode(node, bb, false);
+}
+
+static errorId_t tlvSerializeNode(huffmanNode* node, byteBuffer* bb, bool isRoot) {
     errorId_t status = SUCCESS;
     const char fName[] = "tlvSerialize";
     uint8 tmpBuffer[2] = {0};
     logEnter(fName);
-    if (node !=NULL){
-        convertIntIntoByteBuffer(node->count,tmpBuffer, 2);
-        byteBuffer wrapper;
-        byteBufferCreate(&wrapper, TLV_BUFFER_MAX_SIZE);
-        tlvBufferAppend(&wrapper, (uint8*) COUNT_VALUE, tmpBuffer, 2);
+    if (node != NULL) {
+        const uint8* nodeTag = NULL;
+        convertIntIntoByteBuffer(node->count, tmpBuffer, 2);
+        byteBuffer wrapper = {0};
+        status = byteBufferCreate(&wrapper, TLV_BUFFER_MAX_SIZE);
+        if (status == SUCCESS) {
+            tlvBufferAppend(&wrapper, (uint8*) COUNT_VALUE, tmpBuffer, 2);
+        }
         if (node->ascii != NULL) {
-            tlvBufferAppend(&wrapper, (uint8*) ASCII_VALUE, (uint8*)node->ascii, 1);
-            tlvBufferAppend(bb, (uint8*) LEAF_NODE, wrapper.array_, wrapper.bufferSize);
+            if (status == SUCCESS) {
+                tlvBufferAppend(&wrapper, (uint8*) ASCII_VALUE, (uint8*) node->ascii, 1);
+            }
+            nodeTag = isRoot ? (const uint8*) TREE_ROOT : (const uint8*) LEAF_NODE;
+        } else {
+            nodeTag = isRoot ? (const uint8*) TREE_ROOT : (const uint8*) INTERNAL_NODE;
         }
-        else {
-            tlvBufferAppend(bb, (uint8*) INTERNAL_NODE, wrapper.array_, wrapper.bufferSize);
+        if (status == SUCCESS) {
+            tlvBufferAppend(bb, nodeTag, wrapper.array_, wrapper.bufferSize);
         }
-        byteBufferDestroy(&wrapper);
-        if(status == SUCCESS ) {
-            status = tlvSerialize(node->leftChild, bb);
+        if (wrapper.array_ != NULL) {
+            byteBufferDestroy(&wrapper);
         }
-        if(status == SUCCESS) {
-            status = tlvSerialize(node->rightChild, bb);
+        if (status == SUCCESS) {
+            status = tlvSerializeNode(node->leftChild, bb, false);
+        }
+        if (status == SUCCESS) {
+            status = tlvSerializeNode(node->rightChild, bb, false);
         }
     } else {
-        uint8 tmpBuffer[1] = {0};
-        tlvBufferAppend(bb, (uint8*) LEAF_NODE, tmpBuffer, 0);
+        uint8 empty[1] = {0};
+        tlvBufferAppend(bb, (uint8*) LEAF_NODE, empty, 0);
     }
     logLeave(fName);
     return status;
@@ -156,20 +170,27 @@ void tlvBufferAppend(byteBuffer* bb, const uint8_t* tag, const uint8_t* tagVal, 
     assert(bb != NULL);
     assert(tag != NULL);
     assert(tagVal != NULL);
-    // 8 is defined as unsigned here
-    if ((bb->bufferSize) < (tagLen + 8U)) {
-        uint8* oldBuffer_array = bb->array_;
-        bb->bufferMaxSize += tagLen + 8U;
-        bb->array_ = (uint8*) malloc(bb->bufferMaxSize *sizeof(uint8));
-        memcpy(bb->array_, oldBuffer_array, bb->bufferSize);
-        free(oldBuffer_array);
+    /* entry = 2-byte tag + 1-byte length + tagLen value bytes */
+    uint32 needed = bb->bufferSize + 3U + (uint32) tagLen;
+    if (needed > bb->bufferMaxSize) {
+        uint32 newSize = (bb->bufferMaxSize > 0) ? bb->bufferMaxSize : 1U;
+        while (newSize < needed) {
+            newSize *= 2U;
+        }
+        uint8* newBuffer = (uint8*) realloc(bb->array_, newSize * sizeof(uint8));
+        if (newBuffer == NULL) {
+            logError(NULL_POINTER_ERROR, "error growing TLV buffer, serializer.c");
+            return;
+        }
+        bb->array_ = newBuffer;
+        bb->bufferMaxSize = newSize;
     }
 
     // Append 2-byte tag
     memcpy(bb->array_ + bb->bufferSize, tag, 2);
     bb->bufferSize += 2;
 
-    // Append 1-byte length (big-endian)
+    // Append 1-byte length
     bb->array_[bb->bufferSize++] = tagLen & 0xFF;
 
     // Append value
@@ -193,7 +214,8 @@ errorId_t createHuffmanQueueFromTlv(byteBuffer* bb, periorityQueue* queue) {
     errorId_t status = SUCCESS;
     uint8* ptr = bb->array_;
     size_t remainingSize = bb->bufferSize;
-    while ((status == SUCCESS) && (ptr != NULL) && (remainingSize > 0)) {
+    bool endOfTree = false;
+    while ((status == SUCCESS) && (ptr != NULL) && (remainingSize > 0) && (endOfTree == false)) {
         uint8* tag = NULL;
         uint8* val = NULL;
         size_t tagLen = 0;
@@ -212,6 +234,33 @@ errorId_t createHuffmanQueueFromTlv(byteBuffer* bb, periorityQueue* queue) {
         case 0xDF:
             switch (tag[1])
             {
+            case 0x1: {
+                uint8* subVal = NULL;
+                size_t subValLen = 0;
+                if ((val != NULL) && (valLen > 0)) {
+                    huffmanNode* node = (huffmanNode*) malloc(sizeof(huffmanNode));
+                    node->ascii = NULL;
+                    node->leftChild = NULL;
+                    node->rightChild = NULL;
+                    tlvGetTagValue(val, valLen, (uint8*) "\xDF\x05", 2, &subVal, &subValLen);
+                    convertBufferIntoUint16(subVal, subValLen, &node->count);
+                    subVal = NULL;
+                    subValLen = 0;
+                    tlvGetTagValue(val, valLen, (uint8*) "\xDF\x04", 2, &subVal, &subValLen);
+                    if (subVal != NULL) {
+                        node->ascii = (char*) malloc(sizeof(char));
+                        memcpy(node->ascii, subVal, 1);
+                    }
+                    push(queue, node, false);
+                }
+                else {
+                    status = NULL_POINTER_ERROR;
+                }
+                break;
+            }
+            case 0x6:
+                endOfTree = true;
+                break;
             case 0x2: {
                 uint8* subVal = NULL;
                 size_t subValLen = 0;
@@ -261,9 +310,101 @@ errorId_t createHuffmanQueueFromTlv(byteBuffer* bb, periorityQueue* queue) {
 }
 
 errorId_t parseTlvTreeData(byteBuffer* bb, periorityQueue* queue) {
-    errorId_t status = NOT_IMPLEMENTED;
     assert(bb != NULL);
     assert(queue != NULL);
+    errorId_t status = SUCCESS;
+    uint8* ptr = bb->array_;
+    size_t remainingSize = bb->bufferSize;
+    bool endOfTree = false;
+    while ((status == SUCCESS) && (ptr != NULL) && (remainingSize > 0) && (endOfTree == false)) {
+        uint8* tag = NULL;
+        uint8* val = NULL;
+        size_t tagLen = 0;
+        size_t valLen = 0;
+
+        tlvDecode(&ptr, &tag, &tagLen, &val, &valLen, &remainingSize);
+
+        if ((tag == NULL) || (val == NULL) || (tagLen != 2)) {
+            status = INVALID_TAG_ERROR;
+            break;
+        }
+        switch (tag[0])
+        {
+        case 0xDF:
+            switch (tag[1])
+            {
+            case 0x1: {
+                uint8* subVal = NULL;
+                size_t subValLen = 0;
+                if ((val != NULL) && (valLen > 0)) {
+                    huffmanNode* node = (huffmanNode*) malloc(sizeof(huffmanNode));
+                    node->ascii = NULL;
+                    node->leftChild = NULL;
+                    node->rightChild = NULL;
+                    tlvGetTagValue(val, valLen, (uint8*) "\xDF\x05", 2, &subVal, &subValLen);
+                    convertBufferIntoUint16(subVal, subValLen, &node->count);
+                    subVal = NULL;
+                    subValLen = 0;
+                    tlvGetTagValue(val, valLen, (uint8*) "\xDF\x04", 2, &subVal, &subValLen);
+                    if (subVal != NULL) {
+                        node->ascii = (char*) malloc(sizeof(char));
+                        memcpy(node->ascii, subVal, 1);
+                    }
+                    push(queue, node, false);
+                }
+                else {
+                    status = NULL_POINTER_ERROR;
+                }
+                break;
+            }
+            case 0x6:
+                endOfTree = true;
+                break;
+            case 0x2: {
+                uint8* subVal = NULL;
+                size_t subValLen = 0;
+                if ((val != NULL) && (valLen > 0)) {
+                    huffmanNode* node = (huffmanNode*) malloc(sizeof(huffmanNode));
+                    tlvGetTagValue(val, valLen, (uint8*) "\xDF\x05", 2, &subVal, &subValLen);
+                    convertBufferIntoUint16(subVal, subValLen, &node ->count);
+                    node->ascii  = NULL;
+                    node->leftChild = NULL;
+                    node->rightChild = NULL;
+                    push(queue, node, false);
+                }
+                else {
+                    status = NULL_POINTER_ERROR;
+                }
+                break;
+            }
+            case 0x3: {
+                uint8* subVal = NULL;
+                size_t subValLen = 0;
+                if ((val != NULL) && (valLen > 0)) {
+                    huffmanNode* node = (huffmanNode*) malloc(sizeof(huffmanNode));
+                    node->ascii  = NULL;
+                    node->leftChild = NULL;
+                    node->rightChild = NULL;
+                    tlvGetTagValue(val, valLen, (uint8*) "\xDF\x05", 2, &subVal, &subValLen);
+                    convertBufferIntoUint16(subVal, subValLen, &node ->count);
+                    tlvGetTagValue(val, valLen, (uint8*) "\xDF\x04", 2, &subVal, &subValLen);
+                    node->ascii = (char*) malloc(sizeof(char));
+                    memcpy(node->ascii, subVal, 1);
+                    push(queue, node, false);
+                }
+                break;
+            }
+            default:
+                status = INVALID_TAG_ERROR;
+                break;
+            }
+            break;
+        default:
+            status = INVALID_TAG_ERROR;
+            break;
+        }
+    }
+
     return status;
 }
 
@@ -312,7 +453,7 @@ void convertBufferIntoUint16(uint8* val, size_t valLen, uint32* outputValue) {
 errorId_t createHuffmanTreeFromStoredBuffer(huffmanTree* tree, periorityQueue* queue) {
     errorId_t status = SUCCESS;
     bool isEmptyQueue = true;
-    stack_t stack;
+    stack_t stack = {0};
     isEmpty(*queue, &isEmptyQueue);
     assert(isEmptyQueue != true);
     huffmanNode* currentNode = NULL;
@@ -329,8 +470,8 @@ errorId_t createHuffmanTreeFromStoredBuffer(huffmanTree* tree, periorityQueue* q
                    (stackLength >= 2)) {
             huffmanNode* leftNode = NULL;
             huffmanNode* rightNode = NULL;
-            stackPop(&stack, leftNode);
-            stackPop(&stack, rightNode);
+            stackPop(&stack, &leftNode);
+            stackPop(&stack, &rightNode);
             currentNode->leftChild = leftNode;
             currentNode->rightChild = rightNode;
             status = stackAppend(&stack, currentNode);
@@ -338,7 +479,7 @@ errorId_t createHuffmanTreeFromStoredBuffer(huffmanTree* tree, periorityQueue* q
     }
     stackSize(stack, &stackLength);
     if ((status == SUCCESS) && (stackLength == 1)) {
-        stackPop(&stack, currentNode);
+        stackPop(&stack, &currentNode);
         *tree = currentNode;
     }
     return status;

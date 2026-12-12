@@ -11,7 +11,7 @@
  * @param node Pointer to a stackNode_t where the top node will be stored.
  * @return SUCCESS if the stack is not empty, an error code otherwise.
  */
-errorId_t stackTop(stack_t stack, huffmanNode *node);
+errorId_t stackTop(stack_t stack, huffmanNode **node);
 
 /**
  * @brief Returns the number of elements in the stack.
@@ -39,7 +39,7 @@ errorId_t stackAppend(stack_t *stack, huffmanNode* node);
  * @param node Pointer to a stackNode_t to store the removed node.
  * @return SUCCESS if the operation succeeds, an error code otherwise.
  */
-errorId_t stackPop(stack_t *stack, huffmanNode *node);
+errorId_t stackPop(stack_t *stack, huffmanNode **node);
 
 /**
  * @brief Checks whether the stack is empty.

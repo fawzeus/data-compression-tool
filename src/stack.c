@@ -37,18 +37,19 @@ errorId_t stackSize(stack_t stack, size_t *size) {
    return SUCCESS;
 }
 
-errorId_t stackTop(stack_t stack, huffmanNode *node) {
+errorId_t stackTop(stack_t stack, huffmanNode **node) {
     assert(node != NULL);
-    memcpy(node, stack.head->val, sizeof(huffmanNode));
+    assert(stack.head != NULL);
+    *node = stack.head->val;
     return SUCCESS;
 }
-errorId_t stackPop(stack_t *stack, huffmanNode *node) {
+errorId_t stackPop(stack_t *stack, huffmanNode **node) {
     assert(stack != NULL);
     assert(node != NULL);
     assert(stack->head != NULL);
     assert(stack->size > 0);
     stackNode_t* toBeDeleted = stack->head;
-    memcpy(node, toBeDeleted->val, sizeof(huffmanNode));
+    *node = toBeDeleted->val;
     stack->head = stack->head->next;
     stack->size --;
     free (toBeDeleted);

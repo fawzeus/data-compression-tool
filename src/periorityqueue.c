@@ -128,12 +128,23 @@ errorId_t print(periorityQueue queue) {
     errorId_t err = SUCCESS;
     queueNode* currentNode = queue;
     logEnter(fName);
+    if (queue == NULL) {
+        puts("queue is empty");
+    }
     while (currentNode != NULL) {
+        if (currentNode->val == NULL) {
+            puts("val : NULL");
+        } else {
+            printf("val : %u ", currentNode->val->count);
+            if (currentNode->val->ascii != NULL) {
+                printf("ascii :%c ", *currentNode->val->ascii);
+            }
+            puts("");
+        }
         currentNode = currentNode->next;
     }
     logLeave(fName);
     return err;
-    
 }
 
 errorId_t createPeriorityQueue(periorityQueue* queue, mapNode* count[256]) {
